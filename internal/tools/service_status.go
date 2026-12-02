@@ -270,10 +270,7 @@ func serviceSummary(s publicService, failing []string, open []serviceIncident) s
 	case s.Status == "unknown":
 		return "No recent probe results for " + s.Name + "."
 	}
-	msg := s.Name + " is " + s.Status
-	if s.Status == "down" {
-		msg = s.Name + " is down"
-	}
+	msg := s.Name + " is " + strings.ReplaceAll(s.Status, "_", " ")
 	if len(failing) > 0 {
 		msg += ": " + strings.Join(failing, ", ")
 	}
