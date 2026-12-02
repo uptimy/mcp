@@ -80,9 +80,16 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	addTool(srv, &mcp.Tool{
 		Name:        "get_dependencies",
 		Title:       "Third-party dependencies",
-		Description: "Third-party services Uptimy measures independently (GitHub, Cloudflare, Stripe, ...) and which ones this workspace follows. Without slug: every service with its status and 30-day uptime, followed ones first. With slug: that service's probes (e.g. website, API, git operations), what each one means, its status and uptime, and whether it's followed. Use it to tell whether a problem is yours or a provider's.",
+		Description: "Third-party services Uptimy measures independently (GitHub, Cloudflare, Stripe, ...) and which ones this workspace follows. Without slug: every service with its status and 30-day uptime, followed ones first. With slug: that service's probes (e.g. website, API, git operations), what each one means, its status and uptime, and whether it's followed. For why a service is down now (its incidents), use get_service_status.",
 		Annotations: readOnly(),
 	}, t.getDependencies)
+
+	addTool(srv, &mcp.Tool{
+		Name:        "get_service_status",
+		Title:       "Is a provider down?",
+		Description: "Whether a third-party service (GitHub, Stripe, OpenAI, AWS, ...) is down right now, measured independently by Uptimy from several regions: a one-line summary, each probe's status and which regions fail today, the open incidents with their timeline, the last resolved ones, and 24h/7d/30d uptime. Takes a name, slug or domain. Use it when something fails and a provider may be the cause; it needs no setup in the workspace.",
+		Annotations: readOnly(),
+	}, t.getServiceStatus)
 
 	addTool(srv, &mcp.Tool{
 		Name:        "follow_dependency",

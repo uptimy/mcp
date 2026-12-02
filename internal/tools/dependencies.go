@@ -20,25 +20,69 @@ import (
 // incident in the workspace.
 
 type publicService struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	WorkspaceID int      `json:"workspaceId"`
-	Status      string   `json:"status"`
-	ProbeCount  int      `json:"probeCount"`
-	Uptime30    *float64 `json:"uptime30"`
+	Slug              string  `json:"slug"`
+	Name              string  `json:"name"`
+	WorkspaceID       int     `json:"workspaceId"`
+	Status            string  `json:"status"`
+	ProbeCount        int     `json:"probeCount"`
+	OfficialStatusURL *string `json:"officialStatusUrl"`
 }
 
 type publicProbe struct {
-	Key             string `json:"key"`
-	Label           string `json:"label"`
-	Meaning         string `json:"meaning"`
-	ApplicationUUID string `json:"applicationUuid"`
-	Status          string `json:"status"`
-	Uptime          struct {
-		D1  *float64 `json:"d1"`
-		D7  *float64 `json:"d7"`
-		D30 *float64 `json:"d30"`
-	} `json:"uptime"`
+	Key              string  `json:"key"`
+	Label            string  `json:"label"`
+	Meaning          string  `json:"meaning"`
+	ApplicationUUID  string  `json:"applicationUuid"`
+	Status           string  `json:"status"`
+	LastStatusUpdate *string `json:"lastStatusUpdate"`
+	LatencyP50Ms     *int    `json:"latencyP50Ms"`
+	Regions          []struct {
+		Name         string   `json:"name"`
+		UptimeToday  *float64 `json:"uptimeToday"`
+		LatencyP50Ms *int     `json:"latencyP50Ms"`
+	} `json:"regions"`
+}
+
+// Availability comes from each service's incidents on workflows, like
+// reports: down from an incident's downSince until it's resolved.
+type uptimeWindows struct {
+	D1  float64 `json:"d1"`
+	D7  float64 `json:"d7"`
+	D30 float64 `json:"d30"`
+}
+
+type serviceAvailability struct {
+	WorkspaceID int           `json:"workspaceId"`
+	Uptime      uptimeWindows `json:"uptime"`
+	Sources     []struct {
+		SourceUUID string        `json:"sourceUuid"`
+		Uptime     uptimeWindows `json:"uptime"`
+	} `json:"sources"`
+}
+
+// probeUptime is a probe's uptime: a probe without an incident in the window was up throughout.
+func (a serviceAvailability) probeUptime(applicationUUID string) uptimeWindows {
+	for _, s := range a.Sources {
+		if s.SourceUUID == applicationUUID {
+			return s.Uptime
+		}
+	}
+	return uptimeWindows{D1: 100, D7: 100, D30: 100}
+}
+
+// availability returns every public service's availability by workspace id.
+func (t *toolset) availability(ctx context.Context, req *mcp.CallToolRequest) (map[int]serviceAvailability, error) {
+	var a struct {
+		Workspaces []serviceAvailability `json:"workspaces"`
+	}
+	if err := t.call(ctx, req, upstream.Workflows, http.MethodGet, "/v1/public/workspaces/availability", nil, nil, &a); err != nil {
+		return nil, err
+	}
+	out := make(map[int]serviceAvailability, len(a.Workspaces))
+	for _, w := range a.Workspaces {
+		out[w.WorkspaceID] = w
+	}
+	return out, nil
 }
 
 func (t *toolset) catalog(ctx context.Context, req *mcp.CallToolRequest) ([]publicService, error) {
@@ -117,19 +161,30 @@ func (t *toolset) getDependencies(ctx context.Context, req *mcp.CallToolRequest,
 	if err != nil {
 		return nil, dependenciesOut{}, err
 	}
+	// Uptime is extra: without it the list still answers what's down and followed.
+	avail, _ := t.availability(ctx, req)
+	uptime30 := func(workspaceID int) *float64 {
+		if a, ok := avail[workspaceID]; ok {
+			return &a.Uptime.D30
+		}
+		return nil
+	}
 	if in.Slug != "" {
 		s, probes, err := t.service(ctx, req, in.Slug)
 		if err != nil {
 			return nil, dependenciesOut{}, err
 		}
 		followed := follows[s.WorkspaceID]
-		row := dependencyRow{Slug: s.Slug, Name: s.Name, Status: s.Status, Uptime30: s.Uptime30, Probes: len(probes), FollowedProbes: len(followed)}
+		row := dependencyRow{Slug: s.Slug, Name: s.Name, Status: s.Status, Uptime30: uptime30(s.WorkspaceID), Probes: len(probes), FollowedProbes: len(followed)}
 		out := dependenciesOut{Service: &row, Probes: make([]dependencyProbe, 0, len(probes))}
+		a, haveUptime := avail[s.WorkspaceID]
 		for _, p := range probes {
-			out.Probes = append(out.Probes, dependencyProbe{
-				Key: p.Key, Label: p.Label, Meaning: p.Meaning, Status: p.Status,
-				Uptime1: p.Uptime.D1, Uptime7: p.Uptime.D7, Uptime30: p.Uptime.D30, Followed: followed[p.ApplicationUUID],
-			})
+			probe := dependencyProbe{Key: p.Key, Label: p.Label, Meaning: p.Meaning, Status: p.Status, Followed: followed[p.ApplicationUUID]}
+			if haveUptime {
+				u := a.probeUptime(p.ApplicationUUID)
+				probe.Uptime1, probe.Uptime7, probe.Uptime30 = &u.D1, &u.D7, &u.D30
+			}
+			out.Probes = append(out.Probes, probe)
 		}
 		return nil, out, nil
 	}
@@ -144,7 +199,7 @@ func (t *toolset) getDependencies(ctx context.Context, req *mcp.CallToolRequest,
 		if q != "" && !strings.Contains(strings.ToLower(s.Name), q) && !strings.Contains(s.Slug, q) {
 			continue
 		}
-		out.Services = append(out.Services, dependencyRow{Slug: s.Slug, Name: s.Name, Status: s.Status, Uptime30: s.Uptime30, Probes: s.ProbeCount, FollowedProbes: len(follows[s.WorkspaceID])})
+		out.Services = append(out.Services, dependencyRow{Slug: s.Slug, Name: s.Name, Status: s.Status, Uptime30: uptime30(s.WorkspaceID), Probes: s.ProbeCount, FollowedProbes: len(follows[s.WorkspaceID])})
 	}
 	// Followed services first, then the rest by name.
 	slices.SortStableFunc(out.Services, func(a, b dependencyRow) int {

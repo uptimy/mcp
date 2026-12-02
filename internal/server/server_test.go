@@ -95,11 +95,17 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"PUT /v1/api/heartbeat-monitors/hb-cron": `{}`,
 		"POST /v1/api/maintenances/":             `{"uuid":"m-1","title":"DB upgrade","status":"Scheduled","startAt":"2026-10-06T22:00:00Z","finishAt":"2026-10-06T23:00:00Z"}`,
 		"GET /v1/public/services": `{"services":[
-			{"slug":"github","name":"GitHub","workspaceId":369,"status":"degraded","probeCount":2,"uptime30":99.4},
-			{"slug":"stripe","name":"Stripe","workspaceId":370,"status":"operational","probeCount":3,"uptime30":99.99}]}`,
+			{"slug":"github","name":"GitHub","workspaceId":369,"status":"degraded","probeCount":2,"officialStatusUrl":"https://www.githubstatus.com"},
+			{"slug":"stripe","name":"Stripe","workspaceId":370,"status":"operational","probeCount":3}]}`,
 		"GET /v1/public/services/github": `{"slug":"github","name":"GitHub","workspaceId":369,"status":"degraded","probes":[
-			{"key":"website","label":"Website","meaning":"github.com is unreachable","applicationUuid":"p-web","status":"operational","uptime":{"d1":100,"d7":99.9,"d30":99.8}},
-			{"key":"api","label":"API","meaning":"api.github.com errors","applicationUuid":"p-api","status":"degraded","uptime":{"d1":97.1,"d7":99.2,"d30":99.5}}]}`,
+			{"key":"website","label":"Website","meaning":"github.com is unreachable","applicationUuid":"p-web","status":"operational","latencyP50Ms":80,"regions":[{"name":"Frankfurt","uptimeToday":100,"latencyP50Ms":80}]},
+			{"key":"api","label":"API","meaning":"api.github.com errors","applicationUuid":"p-api","status":"degraded","lastStatusUpdate":"2026-10-06T09:50:00Z","latencyP50Ms":140,"regions":[{"name":"Frankfurt","uptimeToday":100,"latencyP50Ms":120},{"name":"Singapore","uptimeToday":93.5,"latencyP50Ms":160}]}]}`,
+		// upti.my-workflows, public: availability from incidents, and GitHub's incidents.
+		"GET /v1/public/workspaces/availability": `{"days":["2026-10-06"],"workspaces":[
+			{"workspaceId":369,"uptime":{"d1":97.1,"d7":99.2,"d30":99.4},"daily":[],"sources":[{"sourceUuid":"p-api","uptime":{"d1":97.1,"d7":99.2,"d30":99.5},"daily":[]}]},
+			{"workspaceId":370,"uptime":{"d1":100,"d7":100,"d30":99.99},"daily":[],"sources":[]}]}`,
+		"GET /v1/public/workspaces/369/incidents":      `{"incidents":[{"uuid":"gh-1","title":"GitHub API is degraded","status":"Created","severity":"medium","sourceUuid":"p-api","startedAt":"2026-10-06T09:50:00Z","resolvedAt":null,"durationMinutes":42}],"stats":{"ongoing":1,"last30Days":3,"last90Days":5,"downtimeMinutes30Days":64}}`,
+		"GET /v1/public/workspaces/369/incidents/gh-1": `{"uuid":"gh-1","title":"GitHub API is degraded","description":"api.github.com errors","events":[{"at":"2026-10-06T09:50:00Z","state":"degraded","outcome":"opened","severity":"medium","title":null,"message":"503 from Singapore"}],"updates":[]}`,
 		"GET /v1/api/reports/definitions": `{"results":[
 			{"uuid":"def-all","name":"All monitors","isDefault":true,"scopeType":"workspace","monitorUuids":null,"slaTarget":99.9,"cadence":"weekly","sendDay":1,"sendHour":9,"sendMinute":0,"sendTimezone":"UTC","emailEnabled":true,"recipients":["ops@acme.test"]},
 			{"uuid":"00000000-0000-0000-0000-00000000acme","name":"Acme","isDefault":false,"scopeType":"monitors","monitorUuids":["app-down"],"slaTarget":99.5,"cadence":"monthly","sendDay":1,"sendHour":9,"sendMinute":0,"sendTimezone":"Europe/Sarajevo","emailEnabled":true,"recipients":["cto@acme.test","me@agency.test"]}]}`,
@@ -293,8 +299,8 @@ func TestListsTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 24 {
-		t.Errorf("got %d tools, want 24", len(res.Tools))
+	if len(res.Tools) != 25 {
+		t.Errorf("got %d tools, want 25", len(res.Tools))
 	}
 	// Directory reviews (Claude, ChatGPT) require a title (also in the
 	// annotations) and explicit
@@ -606,6 +612,45 @@ func TestGetDependencies(t *testing.T) {
 	probes := detail["probes"].([]any)
 	if len(probes) != 2 || probes[0].(map[string]any)["followed"] != false || probes[1].(map[string]any)["followed"] != true {
 		t.Errorf("probes = %v", probes)
+	}
+	// Uptime from incidents: a probe without one was up throughout.
+	if probes[0].(map[string]any)["uptime30d"] != 100.0 || probes[1].(map[string]any)["uptime30d"] != 99.5 || detail["service"].(map[string]any)["uptime30"] != 99.4 {
+		t.Errorf("uptime = %v / %v", probes, detail["service"])
+	}
+}
+
+func TestGetServiceStatus(t *testing.T) {
+	cs, up, _ := setup(t)
+	for _, name := range []string{"GitHub", "github", "api.github.com", "https://github.com"} {
+		out := call(t, cs, "get_service_status", map[string]any{"service": name})
+		if out["slug"] != "github" {
+			t.Fatalf("%q resolved to %v", name, out["slug"])
+		}
+	}
+	out := call(t, cs, "get_service_status", map[string]any{"service": "GitHub"})
+	if out["summary"] != "GitHub is degraded: API (degraded). Open incident since 2026-10-06T09:50:00Z (42 min)." {
+		t.Errorf("summary = %q", out["summary"])
+	}
+	open := out["openIncidents"].([]any)
+	if len(open) != 1 || open[0].(map[string]any)["probe"] != "API" || len(open[0].(map[string]any)["events"].([]any)) != 1 {
+		t.Errorf("open incidents = %v", open)
+	}
+	api := out["probes"].([]any)[1].(map[string]any)
+	if api["uptime24h"] != 97.1 || api["regionsFailingToday"].([]any)[0] != "Singapore 93.5%" {
+		t.Errorf("api probe = %v", api)
+	}
+	if web := out["probes"].([]any)[0].(map[string]any); web["uptime24h"] != 100.0 || web["regionsFailingToday"] != nil {
+		t.Errorf("a probe without incidents was up: %v", web)
+	}
+	if out["uptime"].(map[string]any)["30d"] != 99.4 || out["downtimeMinutes30Days"] != 64.0 || out["followedByThisWorkspace"] != true {
+		t.Errorf("uptime/stats/follow = %v %v %v", out["uptime"], out["downtimeMinutes30Days"], out["followedByThisWorkspace"])
+	}
+	if q := up.lastQuery("/v1/public/workspaces/369/incidents"); q.Get("state") != "resolved" || q.Get("perPage") != "5" {
+		t.Errorf("last incidents query = %v", q)
+	}
+	res, _ := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_service_status", Arguments: map[string]any{"service": "Bitbucket"}})
+	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "get_dependencies") {
+		t.Errorf("unknown service = %+v", res)
 	}
 }
 
