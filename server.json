@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "my.upti/mcp",
   "title": "Uptimy",
-  "description": "Uptime monitoring from your assistant: see what's down, run incidents, set up monitors and reports.",
-  "version": "1.0.0",
+  "description": "Is GitHub, AWS or Stripe down? Live checks, plus your own uptime monitors, incidents and alerts.",
+  "version": "1.0.1",
   "websiteUrl": "https://www.upti.my/docs/mcp",
   "repository": {
     "url": "https://github.com/uptimy/mcp",

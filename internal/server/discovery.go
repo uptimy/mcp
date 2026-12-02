@@ -33,9 +33,9 @@ func serverCard(publicURL string) map[string]any {
 	return map[string]any{
 		"$schema":     "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
 		"name":        "my.upti/mcp",
-		"version":     "1.0.0",
+		"version":     "1.0.1",
 		"title":       "Uptimy",
-		"description": "Uptime monitoring from your assistant: see what's down, run incidents, set up monitors and reports.",
+		"description": "Is GitHub, AWS or Stripe down? Live checks, plus your own uptime monitors, incidents and alerts.",
 		"websiteUrl":  "https://www.upti.my/docs/mcp",
 		"repository":  map[string]any{"url": "https://github.com/uptimy/mcp", "source": "github"},
 		"icons": []map[string]any{
