@@ -59,7 +59,7 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	addTool(srv, &mcp.Tool{
 		Name:        "get_incident",
 		Title:       "Get incident",
-		Description: "One incident with its timeline: updates (public and internal), status changes, and the status pages it is shown on.",
+		Description: "One incident with its timeline: updates (public and internal), status changes, the status pages it is shown on, and the deploy that likely caused it.",
 		Annotations: readOnly(),
 	}, t.getIncident)
 
