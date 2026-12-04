@@ -299,8 +299,8 @@ func TestListsTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 25 {
-		t.Errorf("got %d tools, want 25", len(res.Tools))
+	if len(res.Tools) != 26 {
+		t.Errorf("got %d tools, want 26", len(res.Tools))
 	}
 	// Directory reviews (Claude, ChatGPT) require a title (also in the
 	// annotations) and explicit
@@ -554,6 +554,57 @@ func TestUpstreamErrorsBecomeToolErrors(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "heartbeats") {
 		t.Errorf("want a tool error explaining heartbeats can't be triggered, got %+v", res)
+	}
+}
+
+func TestVerifyMonitorsWithSinceWaitsWithoutRerunning(t *testing.T) {
+	cs, fake, _ := setup(t)
+	// since is long past: regions that never reported fail as missing at
+	// once, and heartbeats are skipped with a reason.
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "verify_monitors", Arguments: map[string]any{
+		"uuids": []string{"hc-down", "hb-1"}, "since": "2026-10-06T10:00:00Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("tool error: %+v", res.Content)
+	}
+	var out struct {
+		Passed, Done bool
+		Monitors     []struct {
+			Name    string
+			Regions []struct{ Region, Result string }
+		}
+		Skipped []struct{ Name, Reason string }
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Passed || !out.Done || len(out.Monitors) != 1 || len(out.Monitors[0].Regions) != 2 || out.Monitors[0].Regions[0].Result != "missing" {
+		t.Errorf("want Checkout API failed with both regions missing (only scheduled and confirmation runs since), got %+v", out)
+	}
+	if len(out.Skipped) != 1 || out.Skipped[0].Name != "Nightly backup" {
+		t.Errorf("skipped = %+v; want the heartbeat", out.Skipped)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.calls["PATCH /v1/api/healthchecks/hc-down/trigger"] != 0 {
+		t.Error("a call with since must not run the checks again")
+	}
+	if q := fake.queries["/v1/api/healthchecks/hc-down/results"]; q.Get("from") != "2026-10-06T10:00:00Z" {
+		t.Errorf("results read from %q; want since", q.Get("from"))
+	}
+}
+
+func TestVerifyMonitorsRefusesOnlyHeartbeats(t *testing.T) {
+	cs, _, _ := setup(t)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "verify_monitors", Arguments: map[string]any{"uuids": []string{"hb-1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "heartbeat") {
+		t.Errorf("want a tool error naming the heartbeat, got %+v", res)
 	}
 }
 
