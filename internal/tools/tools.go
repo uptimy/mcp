@@ -59,9 +59,16 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	addTool(srv, &mcp.Tool{
 		Name:        "get_incident",
 		Title:       "Get incident",
-		Description: "One incident with its timeline: updates (public and internal), status changes, the status pages it is shown on, and the deploy that likely caused it.",
+		Description: "One incident with its timeline: updates (public and internal), status changes and who made them, the status pages it is shown on, the deploy that likely caused it, and who the on-call escalation paged on which channels.",
 		Annotations: readOnly(),
 	}, t.getIncident)
+
+	addTool(srv, &mcp.Tool{
+		Name:        "get_on_call",
+		Title:       "Who's on call",
+		Description: "Who is on call now in each on-call schedule, until when, and who's next over the coming week, with names and emails, plus the workflows that page from each schedule. Use it to find who to ping about an incident. Schedules are set up in the Uptimy app.",
+		Annotations: readOnly(),
+	}, t.getOnCall)
 
 	addTool(srv, &mcp.Tool{
 		Name:        "list_reports",
@@ -104,6 +111,13 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 		Description: "Open an incident manually. Pass statusPageUuids to show it publicly on those status pages.",
 		Annotations: write(false, false, true),
 	}, t.createIncident)
+
+	addTool(srv, &mcp.Tool{
+		Name:        "acknowledge_incident",
+		Title:       "Acknowledge incident",
+		Description: "Say \"I'm on it\": moves an incident from Created to Acknowledged as the person this key belongs to, which stops the on-call escalation from paging the next person. Writes no update text; a status page the incident is on shows the new status, as when acknowledging in the app. If someone already took it, nothing changes and the answer says who. Confirm with the user first.",
+		Annotations: write(false, true, true),
+	}, t.acknowledgeIncident)
 
 	addTool(srv, &mcp.Tool{
 		Name:        "post_incident_update",

@@ -42,14 +42,32 @@ type incident struct {
 		} `json:"user"`
 	} `json:"incidentUpdates"`
 	StatusHistory []struct {
-		FromStatus string `json:"fromStatus"`
-		ToStatus   string `json:"toStatus"`
-		ChangedAt  string `json:"changedAt"`
+		FromStatus      string  `json:"fromStatus"`
+		ToStatus        string  `json:"toStatus"`
+		ChangedAt       string  `json:"changedAt"`
+		AuthorFirstName *string `json:"authorFirstName"`
+		AuthorLastName  *string `json:"authorLastName"`
 	} `json:"statusHistory"`
 	StatusPages []struct {
 		StatusPageUUID string `json:"statusPageUuid"`
 	} `json:"incidentStatusPages"`
 	Deploy *incidentDeploy `json:"deploy"`
+	// Pages are who On-call steps paged, and on which channels.
+	Pages []struct {
+		Name       string `json:"name"`
+		PagedAt    string `json:"pagedAt"`
+		Deliveries []struct {
+			Channel string `json:"channel"`
+			Status  string `json:"status"`
+		} `json:"deliveries"`
+	} `json:"pages"`
+}
+
+// pageOut is one person an On-call step paged: "email sent, sms failed".
+type pageOut struct {
+	Name     string `json:"name"`
+	PagedAt  string `json:"pagedAt"`
+	Channels string `json:"channels"`
 }
 
 // incidentDeploy is the deploy an incident was linked to when it opened: the
@@ -157,6 +175,7 @@ type incidentOut struct {
 	Deploy          *incidentDeploy `json:"deploy,omitempty" jsonschema:"the deploy that likely caused it; start investigating from its changes"`
 	StatusPageUUIDs []string        `json:"statusPageUuids"`
 	Timeline        []timelineEntry `json:"timeline"`
+	Paged           []pageOut       `json:"paged,omitempty" jsonschema:"who the on-call escalation paged, oldest first; the timeline's Created→Acknowledged change says who took it"`
 }
 
 func (i incident) detail() incidentOut {
@@ -175,7 +194,15 @@ func (i incident) detail() incidentOut {
 		out.Timeline = append(out.Timeline, e)
 	}
 	for _, h := range i.StatusHistory {
-		out.Timeline = append(out.Timeline, timelineEntry{At: h.ChangedAt, Kind: "status", From: h.FromStatus, To: h.ToStatus})
+		by := strings.TrimSpace(deref(h.AuthorFirstName) + " " + deref(h.AuthorLastName))
+		out.Timeline = append(out.Timeline, timelineEntry{At: h.ChangedAt, Kind: "status", From: h.FromStatus, To: h.ToStatus, By: by})
+	}
+	for _, p := range i.Pages {
+		channels := make([]string, 0, len(p.Deliveries))
+		for _, d := range p.Deliveries {
+			channels = append(channels, d.Channel+" "+d.Status)
+		}
+		out.Paged = append(out.Paged, pageOut{Name: p.Name, PagedAt: p.PagedAt, Channels: strings.Join(channels, ", ")})
 	}
 	slices.SortStableFunc(out.Timeline, func(a, b timelineEntry) int { return strings.Compare(a.At, b.At) })
 	return out

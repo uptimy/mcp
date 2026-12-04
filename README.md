@@ -69,14 +69,15 @@ When you sign in, you pick the workspace the assistant may see. Each connection 
 
 ## Tools
 
-26 tools: 11 that read and 15 that change something.
+28 tools: 12 that read and 16 that change something.
 
 | Read | What it does |
 |---|---|
 | `get_status_overview` | Every monitor, cron job monitor, open incident, status page and followed third-party service, problems first |
 | `get_monitor` | One monitor's target, schedule, regions and current status |
 | `get_monitor_metrics` | Uptime and latency percentiles (p50, p95, p99) over a time range, per region and as a time series, with the latest failed checks, their errors and the range's failure causes |
-| `list_incidents`, `get_incident` | Recent incidents, and one incident with its timeline and the deploy that likely caused it |
+| `list_incidents`, `get_incident` | Recent incidents, and one incident with its timeline, the deploy that likely caused it and who was paged |
+| `get_on_call` | Who's on call now in each schedule, until when, and who's next this week |
 | `get_service_status` | Whether a provider (GitHub, Stripe, OpenAI, ...) is down right now, its open incidents with their timeline, and its uptime |
 | `get_dependencies` | The third-party services Uptimy measures, their status, and which ones you follow |
 | `list_reports`, `get_uptime_report` | Your uptime reports, and availability against the SLA target for any period |
@@ -86,6 +87,7 @@ When you sign in, you pick the workspace the assistant may see. Each connection 
 | Change | What it does |
 |---|---|
 | `create_incident`, `post_incident_update` | Open an incident; post timeline updates, change its status and publish it to status pages |
+| `acknowledge_incident` | "I'm on it": acknowledge an incident as yourself, which stops the on-call escalation |
 | `schedule_maintenance` | Schedule a maintenance window, optionally announced on status pages |
 | `set_monitor_paused`, `trigger_check` | Pause or resume a monitor; run a check right away to confirm a fix |
 | `verify_monitors` | After a deploy or fix: run monitors' checks from every region, wait for the results, and say whether all passed |
