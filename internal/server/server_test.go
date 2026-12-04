@@ -299,14 +299,14 @@ func TestListsTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 26 {
-		t.Errorf("got %d tools, want 26", len(res.Tools))
+	if len(res.Tools) != 28 {
+		t.Errorf("got %d tools, want 28", len(res.Tools))
 	}
 	// Directory reviews (Claude, ChatGPT) require a title (also in the
 	// annotations) and explicit
 	// read-only, destructive and open-world hints on every tool. Open-world:
 	// it can change what public status pages show, or it reaches the internet.
-	publishes := map[string]bool{"create_incident": true, "post_incident_update": true, "schedule_maintenance": true,
+	publishes := map[string]bool{"create_incident": true, "post_incident_update": true, "acknowledge_incident": true, "schedule_maintenance": true,
 		"create_status_page": true, "add_to_status_page": true, "suggest_monitors": true}
 	for _, tool := range res.Tools {
 		a := tool.Annotations
