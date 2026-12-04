@@ -127,6 +127,13 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	}, t.triggerCheck)
 
 	addTool(srv, &mcp.Tool{
+		Name:        "verify_monitors",
+		Title:       "Verify monitors",
+		Description: "Check that a deploy or fix works: runs the website/API monitors' checks now from every region they run in, waits for the results (up to 45 seconds per call) and says whether every region passed, with each region's error and status code. When done is false, call again with the since it returned to keep waiting without running the checks again. Heartbeats and Agent-run monitors are skipped.",
+		Annotations: write(false, false, false),
+	}, t.verifyMonitors)
+
+	addTool(srv, &mcp.Tool{
 		Name:        "schedule_maintenance",
 		Title:       "Schedule maintenance",
 		Description: "Schedule a maintenance window. Alerts and incidents for the listed monitors are suppressed while it is active. Pass statusPageUuids to announce it on status pages.",
@@ -270,7 +277,9 @@ type healthcheck struct {
 	Active          bool           `json:"active"`
 	TypeID          any            `json:"healthcheckTypeId"`
 	ApplicationUUID string         `json:"applicationUuid"`
-	Type            struct {
+	// ManagedByLocationUUID is set when an Uptimy Agent runs the check.
+	ManagedByLocationUUID *string `json:"managedByLocationUuid"`
+	Type                  struct {
 		ID   any    `json:"id"`
 		Name string `json:"name"`
 	} `json:"healthcheckType"`

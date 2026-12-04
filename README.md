@@ -69,7 +69,7 @@ When you sign in, you pick the workspace the assistant may see. Each connection 
 
 ## Tools
 
-25 tools: 11 that read and 14 that change something.
+26 tools: 11 that read and 15 that change something.
 
 | Read | What it does |
 |---|---|
@@ -88,6 +88,7 @@ When you sign in, you pick the workspace the assistant may see. Each connection 
 | `create_incident`, `post_incident_update` | Open an incident; post timeline updates, change its status and publish it to status pages |
 | `schedule_maintenance` | Schedule a maintenance window, optionally announced on status pages |
 | `set_monitor_paused`, `trigger_check` | Pause or resume a monitor; run a check right away to confirm a fix |
+| `verify_monitors` | After a deploy or fix: run monitors' checks from every region, wait for the results, and say whether all passed |
 | `follow_dependency` | Follow or unfollow a third-party service, so its outages open incidents in your workspace |
 | `add_monitors`, `add_cron_monitor` | Add website, API, keyword, certificate, port, ping, DNS and MCP server checks; watch a cron job with a heartbeat |
 | `create_status_page`, `add_to_status_page` | Create a status page (private unless you ask); show more monitors on one |
