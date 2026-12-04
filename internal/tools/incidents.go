@@ -49,6 +49,19 @@ type incident struct {
 	StatusPages []struct {
 		StatusPageUUID string `json:"statusPageUuid"`
 	} `json:"incidentStatusPages"`
+	Deploy *incidentDeploy `json:"deploy"`
+}
+
+// incidentDeploy is the deploy an incident was linked to when it opened: the
+// newest one on its monitor that finished within the hour before.
+type incidentDeploy struct {
+	Service    string  `json:"service"`
+	Version    *string `json:"version,omitempty"`
+	URL        *string `json:"url,omitempty"`
+	Author     *string `json:"author,omitempty"`
+	Status     string  `json:"status"`
+	StartedAt  string  `json:"startedAt"`
+	FinishedAt *string `json:"finishedAt,omitempty"`
 }
 
 type incidentRow struct {
@@ -141,13 +154,14 @@ type incidentOut struct {
 	Description     *string         `json:"description,omitempty"`
 	ErrorMessage    *string         `json:"errorMessage,omitempty"`
 	SourceUUID      *string         `json:"sourceUuid,omitempty"`
+	Deploy          *incidentDeploy `json:"deploy,omitempty" jsonschema:"the deploy that likely caused it; start investigating from its changes"`
 	StatusPageUUIDs []string        `json:"statusPageUuids"`
 	Timeline        []timelineEntry `json:"timeline"`
 }
 
 func (i incident) detail() incidentOut {
 	out := incidentOut{
-		incidentRow: i.row(), Description: i.Description, ErrorMessage: i.ErrorMessage, SourceUUID: i.SourceUUID,
+		incidentRow: i.row(), Description: i.Description, ErrorMessage: i.ErrorMessage, SourceUUID: i.SourceUUID, Deploy: i.Deploy,
 		StatusPageUUIDs: make([]string, 0, len(i.StatusPages)), Timeline: []timelineEntry{},
 	}
 	for _, p := range i.StatusPages {
