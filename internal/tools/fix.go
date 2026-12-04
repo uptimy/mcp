@@ -156,7 +156,7 @@ func (t *toolset) addFixWorkflow(ctx context.Context, req *mcp.CallToolRequest, 
 	}
 	note := "Live now. The coding agent gets {{event.fixPrompt}}: investigate read-only, open a pull request with the fix, never merge or deploy. "
 	if github.UUID != "" {
-		note += "Issues are labelled uptimy and ai-fix in " + github.label() + ": the user assigns them to their coding agent, or sets the agent to watch that label. "
+		note += "Issues are labeled uptimy and ai-fix in " + github.label() + ": the user assigns them to their coding agent, or sets the agent to watch that label. "
 	} else {
 		note += "The webhook gets incidentUuid, severity, title, fixAttempts and prompt as JSON, once per incident. "
 	}
