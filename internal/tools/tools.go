@@ -206,6 +206,13 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	}, t.addAlert)
 
 	addTool(srv, &mcp.Tool{
+		Name:        "add_fix_workflow",
+		Title:       "Send incidents to a coding agent",
+		Description: "Close the loop on agent-built software: each new incident goes to the user's coding agent, which investigates and opens a pull request with the fix (never merges or deploys), and whoever is on call is paged when the incident is still open after 30 minutes or 3 fix attempts (deploys shipped while it was open). Sends to a connected GitHub integration as an issue, or to a webhook (the user's own agent runner). Pages an on-call schedule or email addresses. Connecting GitHub and creating on-call schedules happen in the Uptimy app: when one is missing, the error says what to ask the user. Pair it with `uptimyctl deploy` and `uptimyctl verify` in the deploy pipeline. If a workflow with this name exists, returns it instead of adding another.",
+		Annotations: write(false, true, false),
+	}, t.addFixWorkflow)
+
+	addTool(srv, &mcp.Tool{
 		Name:        "set_alert_paused",
 		Title:       "Pause or resume alert",
 		Description: "Stop an alert from sending (e.g. during planned work) or let it send again. Works on any alert, including ones made in the workflow editor.",

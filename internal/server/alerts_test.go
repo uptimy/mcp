@@ -10,8 +10,13 @@ func TestListAlertsNamesWhatTheyDo(t *testing.T) {
 	out := call(t, cs, "list_alerts", nil)
 
 	alerts := out["alerts"].([]any)
-	if len(alerts) != 2 {
-		t.Fatalf("got %d alerts, want 2", len(alerts))
+	if len(alerts) != 3 {
+		t.Fatalf("got %d alerts, want 3", len(alerts))
+	}
+	fix := alerts[2].(map[string]any)
+	if fix["madeInEditor"] != false || fix["sendsTo"].([]any)[0] != "coding agent: issues in GitHub (acme/app)" ||
+		fix["guardrails"] != "pages whoever is on call in Primary when an incident is still open 30 minutes after it opened, or after 3 fix attempts" {
+		t.Errorf("fix workflow = %v", fix)
 	}
 	def, ops := alerts[0].(map[string]any), alerts[1].(map[string]any)
 	if def["madeInEditor"] != true || def["sendsTo"].([]any)[0] != "email" {
@@ -90,5 +95,48 @@ func TestSetAlertPaused(t *testing.T) {
 	}
 	if !strings.Contains(out["message"].(string), "sending again") {
 		t.Errorf("out = %v", out)
+	}
+}
+
+func TestAddFixWorkflow(t *testing.T) {
+	cs, fake, _ := setup(t)
+	out := call(t, cs, "add_fix_workflow", map[string]any{"github": "github", "notFixedMinutes": 45})
+
+	body := fake.write("POST /v1/api/fix-workflows/")
+	if d := body["dispatch"].(map[string]any); d["type"] != "github" || d["integrationUuid"] != "int-gh" {
+		t.Errorf("dispatch = %v", d)
+	}
+	// The only on-call schedule is paged by default.
+	if p := body["page"].(map[string]any); p["type"] != "onCall" || p["onCallScheduleUuid"] != "sched-1" {
+		t.Errorf("page = %v", p)
+	}
+	if body["name"] != "Coding agent fixes incidents" || body["notFixedMinutes"] != float64(45) || body["maxFixAttempts"] != nil {
+		t.Errorf("body = %v", body)
+	}
+	if out["uuid"] != "wf-fix-new" || !strings.Contains(out["note"].(string), "ai-fix in GitHub (acme/app)") || !strings.Contains(out["note"].(string), "uptimyctl deploy") {
+		t.Errorf("out = %v", out)
+	}
+}
+
+func TestAddFixWorkflowExplainsWhatsWrong(t *testing.T) {
+	cs, _, _ := setup(t)
+	cases := []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{}, "exactly one of github"},
+		{map[string]any{"github": "github", "webhookUrl": "https://ci.acme.test"}, "exactly one of github"},
+		{map[string]any{"github": "slack"}, "isn't a GitHub integration"},
+		{map[string]any{"github": "github", "onCallSchedule": "Nights"}, "no on-call schedule \"Nights\""},
+		{map[string]any{"github": "github", "onCallSchedule": "Primary", "pageEmails": []any{"a@acme.test"}}, "not both"},
+	}
+	for _, c := range cases {
+		if msg := callErr(t, cs, "add_fix_workflow", c.args); !strings.Contains(msg, c.want) {
+			t.Errorf("%v: %q doesn't say %q", c.args, msg, c.want)
+		}
+	}
+	out := call(t, cs, "add_fix_workflow", map[string]any{"name": "agent fixes CHECKOUT", "webhookUrl": "https://ci.acme.test"})
+	if out["uuid"] != "wf-fix" || out["alreadyExisted"] != true {
+		t.Errorf("existing by name: %v", out)
 	}
 }

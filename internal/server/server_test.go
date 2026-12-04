@@ -144,7 +144,12 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"GET /v1/api/workflows/": `{"results":[
 			{"uuid":"wf-default","name":"Default email alerts","enabled":true,"triggerTypes":["incident.created"],"destinations":[{"type":"email"}],"alert":null},
 			{"uuid":"wf-ops","name":"Prod to #ops","enabled":false,"triggerTypes":["incident.created","incident.resolved"],"destinations":[{"type":"slack","integrationUuid":"int-slack"}],
-			 "alert":{"destination":{"type":"integration","integrationUuid":"int-slack","provider":"slack"},"events":["opened","resolved"],"tagIds":[7],"severities":[],"sourceUuids":["app-down"]}}]}`,
+			 "alert":{"destination":{"type":"integration","integrationUuid":"int-slack","provider":"slack"},"events":["opened","resolved"],"tagIds":[7],"severities":[],"sourceUuids":["app-down"]}},
+			{"uuid":"wf-fix","name":"Agent fixes checkout","enabled":true,"triggerTypes":["incident.created","incident.updated","incident.resolved"],"destinations":[{"type":"githubIssue","integrationUuid":"int-gh"},{"type":"email"},{"type":"email"}],"alert":null,
+			 "fix":{"dispatch":{"type":"github","integrationUuid":"int-gh"},"page":{"type":"onCall","onCallScheduleUuid":"sched-1"},"notFixedMinutes":30,"maxFixAttempts":3,"tagIds":[7],"severities":[],"sourceUuids":[]}}]}`,
+		"GET /v1/api/on-call": `{"results":[{"uuid":"sched-1","name":"Primary","timezone":"UTC","now":null,"shifts":[],"usedBy":[]}]}`,
+		"POST /v1/api/fix-workflows/": `{"uuid":"wf-fix-new","name":"Coding agent fixes incidents","enabled":true,"triggerTypes":["incident.created","incident.updated","incident.resolved"],"destinations":[],"alert":null,
+			"fix":{"dispatch":{"type":"github","integrationUuid":"int-gh"},"page":{"type":"onCall","onCallScheduleUuid":"sched-1"},"notFixedMinutes":45,"maxFixAttempts":3,"tagIds":[],"severities":[],"sourceUuids":[]}}`,
 		"POST /v1/api/alerts/": `{"uuid":"wf-new","name":"Critical to #ops","enabled":true,"triggerTypes":["incident.created","incident.resolved"],"destinations":[{"type":"slack","integrationUuid":"int-slack"}],
 			"alert":{"destination":{"type":"integration","integrationUuid":"int-slack","provider":"slack"},"tagIds":[7],"severities":["critical"],"sourceUuids":["app-down"]}}`,
 		"PATCH /v1/api/workflows/wf-ops": `{"uuid":"wf-ops","name":"Prod to #ops","enabled":true}`,
@@ -299,8 +304,8 @@ func TestListsTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 28 {
-		t.Errorf("got %d tools, want 28", len(res.Tools))
+	if len(res.Tools) != 29 {
+		t.Errorf("got %d tools, want 29", len(res.Tools))
 	}
 	// Directory reviews (Claude, ChatGPT) require a title (also in the
 	// annotations) and explicit

@@ -23,6 +23,7 @@ import (
 const instructions = `Uptimy monitors websites, APIs and cron jobs from several regions and runs incidents and status pages.
 Start with get_status_overview: it lists every monitor, heartbeat, open incident and status page with the UUIDs the other tools take.
 To set monitoring up: suggest_monitors for the user's domain, then add_monitors with what they pick; add_cron_monitor for scheduled jobs; create_status_page to show them; add_alert to send incidents to Slack, Teams, email or a webhook; add_report to email uptime reports (update_report changes one, the default included).
+For software a coding agent ships: record deploys and verify them in the pipeline (uptimyctl deploy, uptimyctl verify; verify_monitors from a session), and add_fix_workflow to send new incidents to the coding agent as a fix pull request, with on-call paged when it doesn't fix them. Connecting GitHub, creating on-call schedules and creating the pipeline's API key happen in the Uptimy app: ask the user. Guide: https://www.upti.my/docs/guides/software-factory.md
 Write tools change production state (public status pages, alerting); confirm with the user before posting public updates, publishing a status page or pausing monitors.`
 
 // Config is what the server needs beyond its upstream client.
