@@ -21,6 +21,9 @@ const integrationsURL = "https://app.upti.my/workspaces/settings/?tab=integratio
 
 var alertProviders = map[string]string{"slack": "Slack", "discord": "Discord", "teams": "Teams", "telegram": "Telegram", "pagerduty": "PagerDuty"}
 
+// providerNames names every integration provider, for labels.
+var providerNames = map[string]string{"github": "GitHub", "linear": "Linear", "railway": "Railway", "render": "Render", "vercel": "Vercel"}
+
 var eventNames = map[string]string{"incident.created": "opened", "incident.resolved": "resolved", "incident.updated": "updated"}
 
 type integration struct {
@@ -33,6 +36,9 @@ type integration struct {
 // label names an integration the way people know it: "Slack #ops (Acme)".
 func (i integration) label() string {
 	p := alertProviders[i.Provider]
+	if p == "" {
+		p = providerNames[i.Provider]
+	}
 	if p == "" {
 		p = i.Provider
 	}
@@ -62,6 +68,7 @@ type workflow struct {
 		Severities  []string `json:"severities"`
 		SourceUUIDs []string `json:"sourceUuids"`
 	} `json:"alert"`
+	Fix *fixDefinition `json:"fix"`
 }
 
 type alertOut struct {
@@ -74,6 +81,8 @@ type alertOut struct {
 	Tags       []string `json:"tags,omitempty"`
 	Severities []string `json:"severities,omitempty"`
 	Monitors   []string `json:"monitors,omitempty"`
+	// For fix workflows (add_fix_workflow): when a person is paged.
+	Guardrails string `json:"guardrails,omitempty"`
 	// Made or edited in the app's workflow editor: change it there.
 	MadeInEditor bool `json:"madeInEditor"`
 }
@@ -83,10 +92,12 @@ type alertNames struct {
 	integrations map[string]integration
 	tags         map[int]string
 	monitors     map[string]string
+	schedules    map[string]string
+	scheduleList []onCallSchedule
 }
 
 func (t *toolset) loadAlertNames(ctx context.Context, req *mcp.CallToolRequest) (alertNames, []integration, error) {
-	n := alertNames{integrations: map[string]integration{}, tags: map[int]string{}, monitors: map[string]string{}}
+	n := alertNames{integrations: map[string]integration{}, tags: map[int]string{}, monitors: map[string]string{}, schedules: map[string]string{}}
 	var ints upstream.Results[integration]
 	if err := t.call(ctx, req, upstream.Workflows, http.MethodGet, "/v1/api/integrations/", nil, nil, &ints); err != nil {
 		return n, nil, err
@@ -116,11 +127,19 @@ func (t *toolset) loadAlertNames(ctx context.Context, req *mcp.CallToolRequest) 
 	for _, h := range hbs {
 		n.monitors[h.UUID] = h.Name
 	}
+	var schedules upstream.Results[onCallSchedule]
+	if err := t.call(ctx, req, upstream.Workflows, http.MethodGet, "/v1/api/on-call", nil, nil, &schedules); err != nil {
+		return n, nil, err
+	}
+	n.scheduleList = schedules.Results
+	for _, s := range schedules.Results {
+		n.schedules[s.UUID] = s.Name
+	}
 	return n, ints.Results, nil
 }
 
 func (n alertNames) describe(w workflow) alertOut {
-	out := alertOut{UUID: w.UUID, Name: w.Name, Paused: !w.Enabled, Events: []string{}, SendsTo: []string{}, MadeInEditor: w.Alert == nil}
+	out := alertOut{UUID: w.UUID, Name: w.Name, Paused: !w.Enabled, Events: []string{}, SendsTo: []string{}, MadeInEditor: w.Alert == nil && w.Fix == nil}
 	for _, e := range w.TriggerTypes {
 		if name, ok := eventNames[e]; ok {
 			out.Events = append(out.Events, name)
@@ -147,6 +166,9 @@ func (n alertNames) describe(w workflow) alertOut {
 			out.Monitors = append(out.Monitors, name)
 		}
 		return out
+	}
+	if f := w.Fix; f != nil {
+		return n.describeFix(out, *f)
 	}
 	for _, d := range w.Destinations {
 		out.SendsTo = append(out.SendsTo, n.integrationLabel(d.IntegrationUUID, d.Type))
@@ -274,38 +296,8 @@ func (t *toolset) addAlert(ctx context.Context, req *mcp.CallToolRequest, in add
 		}
 		body["events"] = events
 	}
-	if len(in.Tags) > 0 {
-		ids, err := tagIDs(names.tags, in.Tags)
-		if err != nil {
-			return nil, addAlertOut{}, err
-		}
-		body["tagIds"] = ids
-	}
-	if len(in.Severities) > 0 {
-		sev := make([]string, 0, len(in.Severities))
-		for _, s := range in.Severities {
-			s = strings.ToLower(strings.TrimSpace(s))
-			switch s {
-			case "critical", "high", "medium", "low":
-				sev = append(sev, s)
-			default:
-				return nil, addAlertOut{}, fmt.Errorf("unknown severity %q: use critical, high, medium or low", s)
-			}
-		}
-		body["severities"] = sev
-	}
-	if len(in.MonitorUUIDs) > 0 {
-		// Incidents name their source by application UUID (website/API
-		// checks) or heartbeat UUID, as maintenance windows do.
-		services, err := t.affectedServices(ctx, req, in.MonitorUUIDs)
-		if err != nil {
-			return nil, addAlertOut{}, err
-		}
-		sources := make([]string, 0, len(services))
-		for _, s := range services {
-			sources = append(sources, s.UUID)
-		}
-		body["sourceUuids"] = sources
+	if err := t.addScope(ctx, req, names, body, in.Tags, in.Severities, in.MonitorUUIDs); err != nil {
+		return nil, addAlertOut{}, err
 	}
 
 	var created workflow
@@ -314,6 +306,45 @@ func (t *toolset) addAlert(ctx context.Context, req *mcp.CallToolRequest, in add
 	}
 	return nil, addAlertOut{alertOut: names.describe(created),
 		Note: "Live now: the next matching incident is sent. The workflow editor's Test button sends a real message."}, nil
+}
+
+// addScope sets the tagIds, severities and sourceUuids of an alert or fix
+// workflow body: an incident must match one of each that's set.
+func (t *toolset) addScope(ctx context.Context, req *mcp.CallToolRequest, names alertNames, body map[string]any, tags, severities, monitorUUIDs []string) error {
+	if len(tags) > 0 {
+		ids, err := tagIDs(names.tags, tags)
+		if err != nil {
+			return err
+		}
+		body["tagIds"] = ids
+	}
+	if len(severities) > 0 {
+		sev := make([]string, 0, len(severities))
+		for _, s := range severities {
+			s = strings.ToLower(strings.TrimSpace(s))
+			switch s {
+			case "critical", "high", "medium", "low":
+				sev = append(sev, s)
+			default:
+				return fmt.Errorf("unknown severity %q: use critical, high, medium or low", s)
+			}
+		}
+		body["severities"] = sev
+	}
+	if len(monitorUUIDs) > 0 {
+		// Incidents name their source by application UUID (website/API
+		// checks) or heartbeat UUID, as maintenance windows do.
+		services, err := t.affectedServices(ctx, req, monitorUUIDs)
+		if err != nil {
+			return err
+		}
+		sources := make([]string, 0, len(services))
+		for _, s := range services {
+			sources = append(sources, s.UUID)
+		}
+		body["sourceUuids"] = sources
+	}
+	return nil
 }
 
 // pickIntegration finds the integration an alert should post to.

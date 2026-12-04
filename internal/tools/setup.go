@@ -551,6 +551,8 @@ type cronMonitorIn struct {
 	Timezone     string   `json:"timezone,omitempty" jsonschema:"IANA time zone of the cron schedule, default UTC"`
 	GraceSeconds int      `json:"graceSeconds,omitempty" jsonschema:"how late a run may be before it counts as missed (default 300)"`
 	Tags         []string `json:"tags,omitempty" jsonschema:"tag names; missing tags are created"`
+	// For jobs run with `uptimyctl heartbeats run`, which pings ?exit_code=N.
+	CheckExitCode bool `json:"checkExitCode,omitempty" jsonschema:"true when the job checks in with its exit code (uptimyctl heartbeats run, or ?exit_code=N on the ping URL): a non-zero code, or a ping without one, fails the run"`
 }
 
 type cronMonitorOut struct {
@@ -600,14 +602,25 @@ func (t *toolset) addCronMonitor(ctx context.Context, req *mcp.CallToolRequest, 
 		}
 		body["timezone"] = tz
 	}
+	if in.CheckExitCode {
+		// One required step with the rule uptimyctl heartbeats create
+		// --check-exit-code adds: a single check-in that must send exit_code=0.
+		body["steps"] = []map[string]any{{"key": "run", "name": "Run", "position": 0, "required": true,
+			"rules": []map[string]any{{"source": "query", "field": "exit_code", "label": "Exit code is 0",
+				"operator": "equals", "expectedValue": "0", "required": true, "position": 0}}}}
+	}
 	var created heartbeat
 	if err := t.call(ctx, req, upstream.Heartbeats, http.MethodPost, "/v1/api/heartbeat-monitors/", nil, body, &created); err != nil {
 		return nil, cronMonitorOut{}, err
 	}
-	return nil, t.cronOut(created, false), nil
+	return nil, t.cronOutFor(created, false, in.CheckExitCode), nil
 }
 
 func (t *toolset) cronOut(h heartbeat, existed bool) cronMonitorOut {
+	return t.cronOutFor(h, existed, false)
+}
+
+func (t *toolset) cronOutFor(h heartbeat, existed, exitCode bool) cronMonitorOut {
 	out := cronMonitorOut{UUID: h.UUID, Name: h.Name, AlreadyExisted: existed, PingURL: t.pingURL(h)}
 	switch {
 	case h.Cron != "":
@@ -617,7 +630,11 @@ func (t *toolset) cronOut(h heartbeat, existed bool) cronMonitorOut {
 	default:
 		out.Schedule = fmt.Sprintf("every %ds", h.IntervalSeconds)
 	}
-	if out.PingURL != "" {
+	switch {
+	case out.PingURL == "":
+	case exitCode:
+		out.HowToPing = "Run the job as `uptimyctl heartbeats run " + out.PingURL + " -- <command>`: it checks in with the exit code, so a failed or missing run alerts."
+	default:
 		out.HowToPing = "Add `&& curl -fsS -m 10 --retry 3 " + out.PingURL + "` after the job's command, so it pings only when the job succeeds: a failed or missing run alerts."
 	}
 	return out
