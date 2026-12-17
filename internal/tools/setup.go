@@ -21,22 +21,23 @@ import (
 
 // Healthcheck type ids (upti.my-api healthcheck_type).
 const (
-	typeHTTP = 1
-	typePing = 4
-	typeTCP  = 5
-	typeSSL  = 6
-	typeDNS  = 7
-	typeMCP  = 13
+	typeHTTP    = 1
+	typeGraphQL = 3
+	typePing    = 4
+	typeTCP     = 5
+	typeSSL     = 6
+	typeDNS     = 7
+	typeMCP     = 13
 )
 
 // The bulk route takes at most this many monitors per request.
 const maxMonitorsPerCall = 20
 
-var monitorTypes = map[string]int{"http": typeHTTP, "ssl": typeSSL, "tcp": typeTCP, "ping": typePing, "dns": typeDNS, "mcp": typeMCP}
+var monitorTypes = map[string]int{"http": typeHTTP, "graphql": typeGraphQL, "ssl": typeSSL, "tcp": typeTCP, "ping": typePing, "dns": typeDNS, "mcp": typeMCP}
 
 type monitorSpec struct {
-	Type               string   `json:"type,omitempty" jsonschema:"http (default), ssl (certificate expiry), tcp (port open), ping, dns or mcp (an MCP server)"`
-	Target             string   `json:"target" jsonschema:"http and mcp: a URL; ssl, tcp and ping: a host; dns: a domain"`
+	Type               string   `json:"type,omitempty" jsonschema:"http (default), graphql, ssl (certificate expiry), tcp (port open), ping, dns or mcp (an MCP server)"`
+	Target             string   `json:"target" jsonschema:"http, graphql and mcp: a URL; ssl, tcp and ping: a host; dns: a domain"`
 	Name               string   `json:"name,omitempty" jsonschema:"defaults to the target"`
 	Port               int      `json:"port,omitempty" jsonschema:"tcp: required; ssl: default 443"`
 	ExpectedStatusCode int      `json:"expectedStatusCode,omitempty" jsonschema:"http: the status that means it's up (default 200)"`
@@ -60,6 +61,7 @@ type suggestedMonitor struct {
 
 type suggestOut struct {
 	Domain      string             `json:"domain"`
+	AIAssisted  bool               `json:"aiAssisted"`
 	Suggestions []suggestedMonitor `json:"suggestions"`
 	// How many more checks the plan allows.
 	CanAdd int    `json:"canAdd"`
@@ -70,12 +72,21 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 	if strings.TrimSpace(in.Domain) == "" {
 		return nil, suggestOut{}, errors.New("domain is required, e.g. example.com")
 	}
+	payload := map[string]any{"domain": in.Domain}
 	var res struct {
 		Domain      string `json:"domain"`
+		AIAssisted  bool   `json:"aiAssisted"`
 		Suggestions []struct {
-			Host string `json:"host"`
-			URL  string `json:"url"`
-			Kind string `json:"kind"`
+			Name       string `json:"name"`
+			Reason     string `json:"reason"`
+			Host       string `json:"host"`
+			URL        string `json:"url"`
+			Kind       string `json:"kind"`
+			Assertions []struct {
+				Source string `json:"source"`
+				Op     string `json:"op"`
+				Value  any    `json:"value"`
+			} `json:"assertions"`
 			Meta struct {
 				StatusCode    int    `json:"statusCode"`
 				Healthy       *bool  `json:"healthy"`
@@ -86,7 +97,7 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			Remaining int `json:"remaining"`
 		} `json:"quota"`
 	}
-	if err := t.call(ctx, req, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, map[string]any{"domain": in.Domain}, &res); err != nil {
+	if err := t.call(ctx, req, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, payload, &res); err != nil {
 		return nil, suggestOut{}, err
 	}
 	existing, err := t.monitoredTargets(ctx, req)
@@ -94,16 +105,38 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		return nil, suggestOut{}, err
 	}
 
-	out := suggestOut{Domain: res.Domain, Suggestions: []suggestedMonitor{}, CanAdd: res.Quota.Remaining,
-		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target and expectedStatusCode as given)."}
+	out := suggestOut{Domain: res.Domain, AIAssisted: res.AIAssisted, Suggestions: []suggestedMonitor{}, CanAdd: res.Quota.Remaining,
+		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target, name, expectedStatusCode, keyword and keywordMode as given)."}
 	for _, s := range res.Suggestions {
 		m := suggestedMonitor{}
-		if s.Kind == "ssl" {
-			m.monitorSpec = monitorSpec{Type: "ssl", Target: s.Host, Name: s.Host + " SSL"}
-			if s.Meta.CertExpiresAt != "" {
-				m.Note = "certificate expires " + s.Meta.CertExpiresAt
+		name := strings.TrimSpace(s.Name)
+		switch s.Kind {
+		case "ssl":
+			if name == "" {
+				name = s.Host + " SSL"
 			}
-		} else {
+			m.monitorSpec = monitorSpec{Type: "ssl", Target: s.Host, Name: name}
+			if s.Reason != "" {
+				m.Note = s.Reason
+			}
+			if s.Meta.CertExpiresAt != "" {
+				expiry := "certificate expires " + s.Meta.CertExpiresAt
+				if m.Note != "" {
+					m.Note += " (" + expiry + ")"
+				} else {
+					m.Note = expiry
+				}
+			}
+		case "graphql":
+			if name == "" {
+				name = s.Host + " GraphQL"
+			}
+			m.monitorSpec = monitorSpec{Type: "graphql", Target: s.URL, Name: name}
+			m.Note = s.Reason
+		default:
+			if name == "" {
+				name = s.Host
+			}
 			// As Setup: a healthy answer is what "up" looks like (a 401 behind a
 			// login stays up); an unhealthy one (404 root, sleeping instance)
 			// expects 200, so a transient error isn't defined as up.
@@ -111,15 +144,26 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			if (s.Meta.Healthy == nil || *s.Meta.Healthy) && s.Meta.StatusCode != 0 {
 				expected = s.Meta.StatusCode
 			}
-			m.monitorSpec = monitorSpec{Type: "http", Target: s.URL, Name: s.Host, ExpectedStatusCode: expected}
+			m.monitorSpec = monitorSpec{Type: "http", Target: s.URL, Name: name, ExpectedStatusCode: expected}
+			for _, a := range s.Assertions {
+				if a.Source == "body" && a.Op == "contains" {
+					if v, ok := a.Value.(string); ok && v != "" {
+						m.Keyword = v
+						m.KeywordMode = "contains"
+						break
+					}
+				}
+			}
 			if s.Meta.Healthy != nil && !*s.Meta.Healthy {
 				m.Note = fmt.Sprintf("answered %d now; expecting 200", s.Meta.StatusCode)
+			} else if s.Reason != "" {
+				m.Note = s.Reason
 			}
 		}
 		if spec, err := normalizeSpec(m.monitorSpec); err == nil {
 			if _, ok := existing[spec.key()]; ok {
 				m.AlreadyMonitored = true
-			} else if at, ok := existing[httpHost(spec)]; ok {
+			} else if at, ok := existing[httpHost(spec)]; ok && s.Kind == "http" && m.Keyword == "" && strings.TrimRight(s.URL, "/") == "https://"+s.Host {
 				m.AlreadyMonitored, m.Note = true, "already checked at "+at
 			}
 		}
@@ -265,7 +309,7 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 		s.Type = "http"
 	}
 	if _, ok := monitorTypes[s.Type]; !ok {
-		return s, fmt.Errorf("unknown type %q: use http, ssl, tcp, ping, dns or mcp", s.Type)
+		return s, fmt.Errorf("unknown type %q: use http, graphql, ssl, tcp, ping, dns or mcp", s.Type)
 	}
 	target := strings.TrimSpace(s.Target)
 	if target == "" {
@@ -275,7 +319,7 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 	if s.Type != "http" && (s.Keyword != "" || s.KeywordMode != "") {
 		return s, errors.New("keyword is for http monitors")
 	}
-	if s.Type == "http" || s.Type == "mcp" {
+	if s.Type == "http" || s.Type == "graphql" || s.Type == "mcp" {
 		if !strings.Contains(target, "://") {
 			target = "https://" + target
 		}
@@ -284,6 +328,12 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 			return s, fmt.Errorf("%q isn't an http(s) URL", s.Target)
 		}
 		s.Target = u.String()
+		if s.Type == "graphql" {
+			if s.Name == "" {
+				s.Name = u.Host + " GraphQL"
+			}
+			return s, nil
+		}
 		if s.Type == "mcp" {
 			if s.Name == "" {
 				s.Name = u.Host + " MCP"
@@ -366,6 +416,8 @@ func (s monitorSpec) config() map[string]any {
 		return map[string]any{"host": s.Target, "port": s.Port}
 	case "ping":
 		return map[string]any{"host": s.Target}
+	case "graphql":
+		return map[string]any{"uri": s.Target, "query": "{ __typename }"}
 	case "mcp":
 		// Without a key: a key and required tools are set in the app, so
 		// the key never passes through a chat.
@@ -406,7 +458,7 @@ func (s monitorSpec) config() map[string]any {
 // key identifies what a monitor checks, to tell a new monitor from a duplicate.
 func (s monitorSpec) key() string {
 	switch s.Type {
-	case "http", "mcp":
+	case "http", "graphql", "mcp":
 		key := s.Type + "|" + strings.TrimRight(strings.ToLower(s.Target), "/")
 		if s.Keyword != "" {
 			// A keyword monitor on a URL that's already checked is a new monitor.
@@ -446,7 +498,7 @@ func (t *toolset) monitoredTargets(ctx context.Context, req *mcp.CallToolRequest
 		case "http":
 			spec.Target = httpConfigTarget(h.Config)
 			spec.Keyword, spec.KeywordMode = httpConfigKeyword(h.Config)
-		case "mcp":
+		case "graphql", "mcp":
 			spec.Target, _ = h.Config["uri"].(string)
 		case "dns":
 			spec.Target, _ = h.Config["domain"].(string)
