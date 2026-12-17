@@ -106,7 +106,7 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 	}
 
 	out := suggestOut{Domain: res.Domain, AIAssisted: res.AIAssisted, Suggestions: []suggestedMonitor{}, CanAdd: res.Quota.Remaining,
-		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target, name and expectedStatusCode as given)."}
+		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target, name, expectedStatusCode, keyword and keywordMode as given)."}
 	for _, s := range res.Suggestions {
 		m := suggestedMonitor{}
 		name := strings.TrimSpace(s.Name)
@@ -163,7 +163,7 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		if spec, err := normalizeSpec(m.monitorSpec); err == nil {
 			if _, ok := existing[spec.key()]; ok {
 				m.AlreadyMonitored = true
-			} else if at, ok := existing[httpHost(spec)]; ok && s.Kind == "http" && strings.TrimRight(s.URL, "/") == "https://"+s.Host {
+			} else if at, ok := existing[httpHost(spec)]; ok && s.Kind == "http" && m.Keyword == "" && strings.TrimRight(s.URL, "/") == "https://"+s.Host {
 				m.AlreadyMonitored, m.Note = true, "already checked at "+at
 			}
 		}
