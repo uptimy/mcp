@@ -52,7 +52,6 @@ type monitorSpec struct {
 
 type suggestIn struct {
 	Domain string `json:"domain" jsonschema:"a domain such as example.com (its usual subdomains are scanned), or one URL to check as given"`
-	Focus  string `json:"focus,omitempty" jsonschema:"optional hint of critical paths to prioritize on paid/trial workspaces, e.g. login, pricing, API health"`
 }
 
 type suggestedMonitor struct {
@@ -75,9 +74,6 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		return nil, suggestOut{}, errors.New("domain is required, e.g. example.com")
 	}
 	payload := map[string]any{"domain": in.Domain}
-	if focus := strings.TrimSpace(in.Focus); focus != "" {
-		payload["focus"] = focus
-	}
 	var res struct {
 		Domain      string `json:"domain"`
 		AIAssisted  bool   `json:"aiAssisted"`
