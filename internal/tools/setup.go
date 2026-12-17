@@ -43,7 +43,6 @@ type monitorSpec struct {
 	ExpectedStatusCode int      `json:"expectedStatusCode,omitempty" jsonschema:"http: the status that means it's up (default 200)"`
 	Keyword            string   `json:"keyword,omitempty" jsonschema:"http: text the response must contain, e.g. Add to cart (a keyword monitor); case-sensitive"`
 	KeywordMode        string   `json:"keywordMode,omitempty" jsonschema:"http with keyword: contains (default), or absent to alert when the text appears instead, e.g. Maintenance"`
-	GraphqlQuery       string   `json:"graphqlQuery,omitempty" jsonschema:"graphql: read-only query to run (default '{ __typename }')"`
 	RecordType         string   `json:"recordType,omitempty" jsonschema:"dns: A (default), AAAA, CNAME, MX, TXT or NS"`
 	ExpectedValues     []string `json:"expectedValues,omitempty" jsonschema:"dns: values that must appear in the records (part of a record is enough, e.g. v=spf1)"`
 }
@@ -78,13 +77,12 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		Domain      string `json:"domain"`
 		AIAssisted  bool   `json:"aiAssisted"`
 		Suggestions []struct {
-			Name         string `json:"name"`
-			Reason       string `json:"reason"`
-			Host         string `json:"host"`
-			URL          string `json:"url"`
-			Kind         string `json:"kind"`
-			GraphqlQuery string `json:"graphqlQuery"`
-			Assertions   []struct {
+			Name       string `json:"name"`
+			Reason     string `json:"reason"`
+			Host       string `json:"host"`
+			URL        string `json:"url"`
+			Kind       string `json:"kind"`
+			Assertions []struct {
 				Source string `json:"source"`
 				Op     string `json:"op"`
 				Value  any    `json:"value"`
@@ -133,7 +131,7 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			if name == "" {
 				name = s.Host + " GraphQL"
 			}
-			m.monitorSpec = monitorSpec{Type: "graphql", Target: s.URL, Name: name, GraphqlQuery: s.GraphqlQuery}
+			m.monitorSpec = monitorSpec{Type: "graphql", Target: s.URL, Name: name}
 			m.Note = s.Reason
 		default:
 			if name == "" {
@@ -150,8 +148,8 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			for _, a := range s.Assertions {
 				if a.Source == "body" && a.Op == "contains" {
 					if v, ok := a.Value.(string); ok && v != "" {
-						m.monitorSpec.Keyword = v
-						m.monitorSpec.KeywordMode = "contains"
+						m.Keyword = v
+						m.KeywordMode = "contains"
 						break
 					}
 				}
@@ -331,10 +329,6 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 		}
 		s.Target = u.String()
 		if s.Type == "graphql" {
-			s.GraphqlQuery = strings.TrimSpace(s.GraphqlQuery)
-			if s.GraphqlQuery == "" {
-				s.GraphqlQuery = "{ __typename }"
-			}
 			if s.Name == "" {
 				s.Name = u.Host + " GraphQL"
 			}
@@ -423,7 +417,7 @@ func (s monitorSpec) config() map[string]any {
 	case "ping":
 		return map[string]any{"host": s.Target}
 	case "graphql":
-		return map[string]any{"uri": s.Target, "query": s.GraphqlQuery}
+		return map[string]any{"uri": s.Target, "query": "{ __typename }"}
 	case "mcp":
 		// Without a key: a key and required tools are set in the app, so
 		// the key never passes through a chat.
