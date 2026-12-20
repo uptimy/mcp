@@ -14,8 +14,8 @@ func TestSuggestMonitorsMarksWhatsMonitored(t *testing.T) {
 		t.Errorf("canAdd = %v, want 8", out["canAdd"])
 	}
 	s := out["suggestions"].([]any)
-	if len(s) != 3 {
-		t.Fatalf("got %d suggestions, want 3", len(s))
+	if len(s) != 4 {
+		t.Fatalf("got %d suggestions, want 4", len(s))
 	}
 	apex, api, ssl := s[0].(map[string]any), s[1].(map[string]any), s[2].(map[string]any)
 	if apex["alreadyMonitored"] != true {
@@ -31,6 +31,47 @@ func TestSuggestMonitorsMarksWhatsMonitored(t *testing.T) {
 	}
 	if ssl["type"] != "ssl" || ssl["target"] != "acme.test" || ssl["alreadyMonitored"] != false {
 		t.Errorf("ssl suggestion = %v", ssl)
+	}
+	browser := s[3].(map[string]any)
+	if browser["type"] != "browser" || browser["script"] != "await step('Open pricing')" || browser["alreadyMonitored"] != false ||
+		browser["note"] != "Buyers compare plans here. Steps: Open the homepage, Open pricing" || browser["expectedStatusCode"] != nil {
+		t.Errorf("browser suggestion = %v", browser)
+	}
+	if out["canAddBrowser"] != float64(4) {
+		t.Errorf("canAddBrowser = %v, want 4", out["canAddBrowser"])
+	}
+}
+
+// Browser checks run where a browser can, every 5 minutes at most; two on the
+// same page are two monitors.
+func TestAddMonitorsBrowser(t *testing.T) {
+	cs, fake, _ := setup(t)
+	out := call(t, cs, "add_monitors", map[string]any{"intervalSeconds": 60, "monitors": []any{
+		map[string]any{"type": "browser", "target": "https://acme.test", "name": "Pricing", "script": "await step('a')"},
+		map[string]any{"type": "browser", "target": "https://acme.test", "script": "await step('b')"},
+		map[string]any{"type": "browser", "target": "https://acme.test", "script": " await step('b')\n"},
+	}})
+	if skipped := out["alreadyMonitored"].([]any); len(skipped) != 1 {
+		t.Errorf("the same script twice should be added once: %v", skipped)
+	}
+	items := fake.write("POST /v1/api/healthchecks/bulk")["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("bulk items = %d, want 2", len(items))
+	}
+	hc := items[0].(map[string]any)["healthcheck"].(map[string]any)
+	if hc["healthcheckTypeId"] != float64(8) || hc["intervalSeconds"] != float64(300) || fmt.Sprint(hc["config"]) != "map[browser:chromium script:await step('a')]" {
+		t.Errorf("healthcheck = %v", hc)
+	}
+	if s := hc["schedulers"].([]any); len(s) != 1 || s[0].(map[string]any)["name"] != "Frankfurt" {
+		t.Errorf("schedulers = %v", s)
+	}
+	if r := out["added"].([]any)[0].(map[string]any)["regions"].([]any); len(r) != 1 || r[0] != "Frankfurt" {
+		t.Errorf("regions = %v", r)
+	}
+	for _, m := range []map[string]any{{"type": "browser", "target": "https://acme.test"}, {"target": "https://acme.test", "script": "x"}} {
+		if got := callErr(t, cs, "add_monitors", map[string]any{"monitors": []any{m}}); !strings.Contains(got, "script is required for browser monitors") {
+			t.Errorf("%v: error %q", m, got)
+		}
 	}
 }
 

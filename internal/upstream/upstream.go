@@ -32,6 +32,10 @@ const (
 	Analytics
 )
 
+// requestTimeout bounds a normal call; one that takes longer sets its own with
+// DoWithin.
+const requestTimeout = 30 * time.Second
+
 type Client struct {
 	http *http.Client
 	base map[Service]string
@@ -39,7 +43,7 @@ type Client struct {
 
 func New(apiURL, workflowsURL, heartbeatsURL, reportsURL, analyticsURL string) *Client {
 	return &Client{
-		http: &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{},
 		base: map[Service]string{API: apiURL, Workflows: workflowsURL, Heartbeats: heartbeatsURL, Reports: reportsURL, Analytics: analyticsURL},
 	}
 }
@@ -71,6 +75,13 @@ func IsNotFound(err error) bool {
 // Do sends one request with key as the bearer token and decodes the
 // response's "data" field into out (when out is not nil).
 func (c *Client) Do(ctx context.Context, key string, svc Service, method, path string, query url.Values, body, out any) error {
+	return c.DoWithin(ctx, requestTimeout, key, svc, method, path, query, body, out)
+}
+
+// DoWithin is Do with its own time limit, for calls that take longer.
+func (c *Client) DoWithin(ctx context.Context, timeout time.Duration, key string, svc Service, method, path string, query url.Values, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	u := c.base[svc] + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()

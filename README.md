@@ -92,7 +92,7 @@ When you sign in, you pick the workspace the assistant may see. Each connection 
 | `set_monitor_paused`, `trigger_check` | Pause or resume a monitor; run a check right away to confirm a fix |
 | `verify_monitors` | After a deploy or fix: run monitors' checks from every region, wait for the results, and say whether all passed |
 | `follow_dependency` | Follow or unfollow a third-party service, so its outages open incidents in your workspace |
-| `add_monitors`, `add_cron_monitor` | Add website, API, keyword, certificate, port, ping, DNS and MCP server checks; watch a cron job with a heartbeat, optionally failing a run on a non-zero exit code |
+| `add_monitors`, `add_cron_monitor` | Add website, API, keyword, certificate, port, ping, DNS, MCP server and browser checks; watch a cron job with a heartbeat, optionally failing a run on a non-zero exit code |
 | `create_status_page`, `add_to_status_page` | Create a status page (private unless you ask); show more monitors on one |
 | `add_alert`, `set_alert_paused` | Send incidents to Slack, Discord, Teams, Telegram, PagerDuty, email or a webhook; pause or resume an alert |
 | `add_fix_workflow` | Send new incidents to your coding agent (a GitHub issue or your own runner) to open a fix pull request, and page on call when it's still open after 30 minutes or 3 fix attempts |

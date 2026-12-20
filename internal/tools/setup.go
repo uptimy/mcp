@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -27,17 +28,25 @@ const (
 	typeTCP     = 5
 	typeSSL     = 6
 	typeDNS     = 7
+	typeBrowser = 8
 	typeMCP     = 13
 )
+
+// The api runs a browser check at most this often (BROWSER_MIN_INTERVAL_SECONDS).
+const browserMinInterval = 300
+
+// A scan of a workspace with browser checks opens the site in a browser and
+// tries each script it suggests: usually under a minute, at worst about two.
+const scanTimeout = 2 * time.Minute
 
 // The bulk route takes at most this many monitors per request.
 const maxMonitorsPerCall = 20
 
-var monitorTypes = map[string]int{"http": typeHTTP, "graphql": typeGraphQL, "ssl": typeSSL, "tcp": typeTCP, "ping": typePing, "dns": typeDNS, "mcp": typeMCP}
+var monitorTypes = map[string]int{"http": typeHTTP, "graphql": typeGraphQL, "ssl": typeSSL, "tcp": typeTCP, "ping": typePing, "dns": typeDNS, "browser": typeBrowser, "mcp": typeMCP}
 
 type monitorSpec struct {
-	Type               string   `json:"type,omitempty" jsonschema:"http (default), graphql, ssl (certificate expiry), tcp (port open), ping, dns or mcp (an MCP server)"`
-	Target             string   `json:"target" jsonschema:"http, graphql and mcp: a URL; ssl, tcp and ping: a host; dns: a domain"`
+	Type               string   `json:"type,omitempty" jsonschema:"http (default), graphql, ssl (certificate expiry), tcp (port open), ping, dns, mcp (an MCP server) or browser (a Playwright script)"`
+	Target             string   `json:"target" jsonschema:"http, graphql, mcp and browser: a URL; ssl, tcp and ping: a host; dns: a domain"`
 	Name               string   `json:"name,omitempty" jsonschema:"defaults to the target"`
 	Port               int      `json:"port,omitempty" jsonschema:"tcp: required; ssl: default 443"`
 	ExpectedStatusCode int      `json:"expectedStatusCode,omitempty" jsonschema:"http: the status that means it's up (default 200)"`
@@ -45,6 +54,7 @@ type monitorSpec struct {
 	KeywordMode        string   `json:"keywordMode,omitempty" jsonschema:"http with keyword: contains (default), or absent to alert when the text appears instead, e.g. Maintenance"`
 	RecordType         string   `json:"recordType,omitempty" jsonschema:"dns: A (default), AAAA, CNAME, MX, TXT or NS"`
 	ExpectedValues     []string `json:"expectedValues,omitempty" jsonschema:"dns: values that must appear in the records (part of a record is enough, e.g. v=spf1)"`
+	Script             string   `json:"script,omitempty" jsonschema:"browser: required, the Playwright script as suggest_monitors returned it"`
 }
 
 // --- suggest_monitors ---
@@ -64,8 +74,10 @@ type suggestOut struct {
 	AIAssisted  bool               `json:"aiAssisted"`
 	Suggestions []suggestedMonitor `json:"suggestions"`
 	// How many more checks the plan allows.
-	CanAdd int    `json:"canAdd"`
-	Next   string `json:"next"`
+	CanAdd int `json:"canAdd"`
+	// Browser checks have their own limit.
+	CanAddBrowser int    `json:"canAddBrowser"`
+	Next          string `json:"next"`
 }
 
 func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest, in suggestIn) (*mcp.CallToolResult, suggestOut, error) {
@@ -87,6 +99,10 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 				Op     string `json:"op"`
 				Value  any    `json:"value"`
 			} `json:"assertions"`
+			Browser struct {
+				Script string   `json:"script"`
+				Steps  []string `json:"steps"`
+			} `json:"browser"`
 			Meta struct {
 				StatusCode    int    `json:"statusCode"`
 				Healthy       *bool  `json:"healthy"`
@@ -96,8 +112,11 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		Quota struct {
 			Remaining int `json:"remaining"`
 		} `json:"quota"`
+		BrowserQuota struct {
+			Remaining int `json:"remaining"`
+		} `json:"browserQuota"`
 	}
-	if err := t.call(ctx, req, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, payload, &res); err != nil {
+	if err := t.callWithin(ctx, req, scanTimeout, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, payload, &res); err != nil {
 		return nil, suggestOut{}, err
 	}
 	existing, err := t.monitoredTargets(ctx, req)
@@ -105,8 +124,8 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 		return nil, suggestOut{}, err
 	}
 
-	out := suggestOut{Domain: res.Domain, AIAssisted: res.AIAssisted, Suggestions: []suggestedMonitor{}, CanAdd: res.Quota.Remaining,
-		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target, name, expectedStatusCode, keyword and keywordMode as given)."}
+	out := suggestOut{Domain: res.Domain, AIAssisted: res.AIAssisted, Suggestions: []suggestedMonitor{}, CanAdd: res.Quota.Remaining, CanAddBrowser: res.BrowserQuota.Remaining,
+		Next: "Show these to the user; add the ones they pick with add_monitors (pass type, target, name, expectedStatusCode, keyword, keywordMode and script as given). Describe a browser check by its name and steps rather than showing its script."}
 	for _, s := range res.Suggestions {
 		m := suggestedMonitor{}
 		name := strings.TrimSpace(s.Name)
@@ -133,6 +152,12 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			}
 			m.monitorSpec = monitorSpec{Type: "graphql", Target: s.URL, Name: name}
 			m.Note = s.Reason
+		case "browser":
+			if name == "" {
+				name = s.Host + " browser check"
+			}
+			m.monitorSpec = monitorSpec{Type: "browser", Target: s.URL, Name: name, Script: s.Browser.Script}
+			m.Note = strings.TrimSpace(s.Reason + " Steps: " + strings.Join(s.Browser.Steps, ", "))
 		default:
 			if name == "" {
 				name = s.Host
@@ -242,9 +267,21 @@ func (t *toolset) addMonitors(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, addMonitorsOut{}, errors.New("this workspace has no regions to check from; pick a plan with regions in the Uptimy app")
 	}
 	regions := make([]string, 0, len(schedulers.Results))
+	// Only some regions can run a browser.
+	var browserSchedulers []map[string]any
+	var browserRegions []string
 	for _, s := range schedulers.Results {
 		name, _ := s["name"].(string)
 		regions = append(regions, name)
+		if synthetic, _ := s["synthetic"].(bool); synthetic {
+			browserSchedulers = append(browserSchedulers, s)
+			browserRegions = append(browserRegions, name)
+		}
+	}
+	for _, spec := range specs {
+		if spec.Type == "browser" && len(browserSchedulers) == 0 {
+			return nil, addMonitorsOut{}, errors.New("none of this workspace's regions can run browser checks")
+		}
 	}
 
 	tagIDs, err := t.ensureTags(ctx, req, in.Tags)
@@ -262,6 +299,11 @@ func (t *toolset) addMonitors(ctx context.Context, req *mcp.CallToolRequest, in 
 			}
 		}
 		interval = max(interval, quota.HealthcheckFrequency)
+		runsIn := schedulers.Results
+		if spec.Type == "browser" {
+			interval = max(interval, browserMinInterval)
+			runsIn = browserSchedulers
+		}
 		items = append(items, map[string]any{
 			"applicationName": spec.Name,
 			"healthcheck": map[string]any{
@@ -270,7 +312,7 @@ func (t *toolset) addMonitors(ctx context.Context, req *mcp.CallToolRequest, in 
 				"active":            true,
 				"healthcheckTypeId": monitorTypes[spec.Type],
 				"config":            spec.config(),
-				"schedulers":        schedulers.Results,
+				"schedulers":        runsIn,
 			},
 		})
 	}
@@ -296,6 +338,9 @@ func (t *toolset) addMonitors(ctx context.Context, req *mcp.CallToolRequest, in 
 		}
 		if i < len(specs) {
 			m.Type, m.Target = specs[i].Type, specs[i].Target
+			if m.Type == "browser" {
+				m.Regions = browserRegions
+			}
 		}
 		out.Added = append(out.Added, m)
 	}
@@ -309,7 +354,11 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 		s.Type = "http"
 	}
 	if _, ok := monitorTypes[s.Type]; !ok {
-		return s, fmt.Errorf("unknown type %q: use http, graphql, ssl, tcp, ping, dns or mcp", s.Type)
+		return s, fmt.Errorf("unknown type %q: use http, graphql, ssl, tcp, ping, dns, mcp or browser", s.Type)
+	}
+	s.Script = strings.TrimSpace(s.Script)
+	if (s.Type == "browser") != (s.Script != "") {
+		return s, errors.New("script is required for browser monitors, and only for them")
 	}
 	target := strings.TrimSpace(s.Target)
 	if target == "" {
@@ -319,7 +368,7 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 	if s.Type != "http" && (s.Keyword != "" || s.KeywordMode != "") {
 		return s, errors.New("keyword is for http monitors")
 	}
-	if s.Type == "http" || s.Type == "graphql" || s.Type == "mcp" {
+	if s.Type == "http" || s.Type == "graphql" || s.Type == "mcp" || s.Type == "browser" {
 		if !strings.Contains(target, "://") {
 			target = "https://" + target
 		}
@@ -337,6 +386,12 @@ func normalizeSpec(s monitorSpec) (monitorSpec, error) {
 		if s.Type == "mcp" {
 			if s.Name == "" {
 				s.Name = u.Host + " MCP"
+			}
+			return s, nil
+		}
+		if s.Type == "browser" {
+			if s.Name == "" {
+				s.Name = u.Host + " browser check"
 			}
 			return s, nil
 		}
@@ -418,6 +473,8 @@ func (s monitorSpec) config() map[string]any {
 		return map[string]any{"host": s.Target}
 	case "graphql":
 		return map[string]any{"uri": s.Target, "query": "{ __typename }"}
+	case "browser":
+		return map[string]any{"script": s.Script, "browser": "chromium"}
 	case "mcp":
 		// Without a key: a key and required tools are set in the app, so
 		// the key never passes through a chat.
@@ -465,6 +522,9 @@ func (s monitorSpec) key() string {
 			key += "|" + s.KeywordMode + "|" + s.Keyword
 		}
 		return key
+	case "browser":
+		// One page can have several journeys; the script is what's checked.
+		return "browser|" + s.Script
 	case "ssl", "tcp":
 		return s.Type + "|" + s.Target + ":" + strconv.Itoa(s.Port)
 	case "dns":
@@ -491,6 +551,13 @@ func (t *toolset) monitoredTargets(ctx context.Context, req *mcp.CallToolRequest
 			}
 		}
 		if typeName == "" {
+			continue
+		}
+		if typeName == "browser" {
+			// Its config holds no URL, only the script.
+			if script, _ := h.Config["script"].(string); script != "" {
+				keys[monitorSpec{Type: "browser", Script: strings.TrimSpace(script)}.key()] = h.UUID
+			}
 			continue
 		}
 		spec := monitorSpec{Type: typeName}

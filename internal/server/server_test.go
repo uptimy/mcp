@@ -119,12 +119,13 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"PUT /v1/api/source-follows/":             `{"results":[]}`,
 		"DELETE /v1/api/source-follows/369":       `{}`,
 		// Setting up (setup.go)
-		"POST /v1/api/discovery/": `{"domain":"acme.test","quota":{"limit":10,"used":2,"remaining":8},"suggestions":[
+		"POST /v1/api/discovery/": `{"domain":"acme.test","quota":{"limit":10,"used":2,"remaining":8},"browserQuota":{"limit":5,"used":1,"remaining":4},"suggestions":[
 			{"host":"acme.test","url":"https://acme.test","kind":"http","meta":{"statusCode":200,"healthy":true}},
 			{"host":"api.acme.test","url":"https://api.acme.test","kind":"http","meta":{"statusCode":404,"healthy":false}},
-			{"host":"acme.test","url":"https://acme.test","kind":"ssl","meta":{"certExpiresAt":"2027-01-01T00:00:00Z"}}]}`,
+			{"host":"acme.test","url":"https://acme.test","kind":"ssl","meta":{"certExpiresAt":"2027-01-01T00:00:00Z"}},
+			{"name":"Homepage to pricing","reason":"Buyers compare plans here.","host":"acme.test","url":"https://acme.test","kind":"browser","browser":{"script":"await step('Open pricing')","steps":["Open the homepage","Open pricing"],"browser":"chromium"},"meta":{"healthy":true}}]}`,
 		"GET /v1/api/quota":       `{"healthcheckFrequency":30,"healthcheckLimit":10}`,
-		"GET /v1/api/schedulers/": `{"results":[{"uuid":"s-fra","name":"Frankfurt","premium":false},{"uuid":"s-sin","name":"Singapore","premium":false}]}`,
+		"GET /v1/api/schedulers/": `{"results":[{"uuid":"s-fra","name":"Frankfurt","premium":false,"synthetic":true},{"uuid":"s-sin","name":"Singapore","premium":false}]}`,
 		"POST /v1/api/tags/":      `{"id":7,"name":"prod"}`,
 		"POST /v1/api/healthchecks/bulk": `{"results":[
 			{"uuid":"app-new1","name":"api.acme.test","healthcheck":{"uuid":"hc-new1","intervalSeconds":60}},
