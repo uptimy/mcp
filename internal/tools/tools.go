@@ -159,14 +159,14 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	addTool(srv, &mcp.Tool{
 		Name:        "suggest_monitors",
 		Title:       "Suggest monitors for a domain",
-		Description: "Scan a domain the way Uptimy's Setup does: its usual subdomains (www, api, app, ...) and their certificates. Returns what to monitor, which of it is already monitored, and how many more checks the plan allows. When the plan has browser checks left it also opens the site in a browser and suggests Playwright checks that just passed; that scan takes about a minute. Adds nothing: show the list to the user, then call add_monitors with what they pick.",
+		Description: "Scan a domain the way Uptimy's Setup does: its usual subdomains (www, api, app, ...), their certificates, and the API endpoints the site's app calls, found by opening it in a browser. Returns what to monitor, which of it is already monitored, and how many more checks the plan allows. The scan can take up to a minute. Adds nothing: show the list to the user, then call add_monitors with what they pick.",
 		Annotations: readOnlyOpenWorld(),
 	}, t.suggestMonitors)
 
 	addTool(srv, &mcp.Tool{
 		Name:        "add_monitors",
 		Title:       "Add monitors",
-		Description: "Add website/API checks (http), certificate expiry (ssl), open ports (tcp), ping, DNS checks, MCP server checks (mcp) and browser checks (browser, with the script suggest_monitors returned), up to 20 at a time. They check from every region the plan allows, every 60s by default (ssl hourly; browser every 5 minutes, from the regions that run browsers), and alert like the workspace's other monitors. An mcp check connects to the server as an assistant would, without a key: it's up when the server answers or asks for a discoverable OAuth sign-in. A key and required tools are set in the Uptimy app. An http check with a keyword is a keyword monitor: it's down when the text is missing from the response (or, with keywordMode absent, when it appears). A target already checked by a monitor of the same type (and keyword) is skipped and listed, so calling twice is safe.",
+		Description: "Add website/API checks (http), certificate expiry (ssl), open ports (tcp), ping, DNS checks and MCP server checks (mcp), up to 20 at a time. They check from every region the plan allows, every 60s by default (ssl hourly), and alert like the workspace's other monitors. An mcp check connects to the server as an assistant would, without a key: it's up when the server answers or asks for a discoverable OAuth sign-in. A key and required tools are set in the Uptimy app. An http check with a keyword is a keyword monitor: it's down when the text is missing from the response (or, with keywordMode absent, when it appears). A target already checked by a monitor of the same type (and keyword) is skipped and listed, so calling twice is safe.",
 		Annotations: write(false, true, false),
 	}, t.addMonitors)
 
