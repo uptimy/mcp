@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -68,6 +69,10 @@ type suggestOut struct {
 	Next   string `json:"next"`
 }
 
+// scanTimeout bounds a domain scan: it opens the site in a browser to find the
+// endpoints its app calls, which takes longer than a normal request.
+const scanTimeout = 2 * time.Minute
+
 func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest, in suggestIn) (*mcp.CallToolResult, suggestOut, error) {
 	if strings.TrimSpace(in.Domain) == "" {
 		return nil, suggestOut{}, errors.New("domain is required, e.g. example.com")
@@ -97,7 +102,7 @@ func (t *toolset) suggestMonitors(ctx context.Context, req *mcp.CallToolRequest,
 			Remaining int `json:"remaining"`
 		} `json:"quota"`
 	}
-	if err := t.call(ctx, req, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, payload, &res); err != nil {
+	if err := t.callWithin(ctx, req, scanTimeout, upstream.API, http.MethodPost, "/v1/api/discovery/", nil, payload, &res); err != nil {
 		return nil, suggestOut{}, err
 	}
 	existing, err := t.monitoredTargets(ctx, req)

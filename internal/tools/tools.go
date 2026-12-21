@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -158,7 +159,7 @@ func Register(srv *mcp.Server, up *upstream.Client, pingBaseURL string) {
 	addTool(srv, &mcp.Tool{
 		Name:        "suggest_monitors",
 		Title:       "Suggest monitors for a domain",
-		Description: "Scan a domain the way Uptimy's Setup does: its usual subdomains (www, api, app, ...) and their certificates. Returns what to monitor, which of it is already monitored, and how many more checks the plan allows. Adds nothing: show the list to the user, then call add_monitors with what they pick.",
+		Description: "Scan a domain the way Uptimy's Setup does: its usual subdomains (www, api, app, ...), their certificates, and the API endpoints the site's app calls, found by opening it in a browser. Returns what to monitor, which of it is already monitored, and how many more checks the plan allows. The scan can take up to a minute. Adds nothing: show the list to the user, then call add_monitors with what they pick.",
 		Annotations: readOnlyOpenWorld(),
 	}, t.suggestMonitors)
 
@@ -271,6 +272,11 @@ func write(destructive, idempotent, publishes bool) *mcp.ToolAnnotations {
 // call runs one upstream request with the key the request authenticated with.
 func (t *toolset) call(ctx context.Context, req *mcp.CallToolRequest, svc upstream.Service, method, path string, query url.Values, body, out any) error {
 	return t.up.Do(ctx, key(req), svc, method, path, query, body, out)
+}
+
+// callWithin is call for a request that may take longer than usual.
+func (t *toolset) callWithin(ctx context.Context, req *mcp.CallToolRequest, timeout time.Duration, svc upstream.Service, method, path string, query url.Values, body, out any) error {
+	return t.up.DoWithin(ctx, timeout, key(req), svc, method, path, query, body, out)
 }
 
 func key(req *mcp.CallToolRequest) string {

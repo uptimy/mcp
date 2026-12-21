@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPlanErrorsReadAsPlanErrors(t *testing.T) {
@@ -22,5 +23,21 @@ func TestPlanErrorsReadAsPlanErrors(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "FEATURE_NOT_AVAILABLE.400" {
 		t.Fatalf("code kept: %#v", err)
+	}
+}
+
+// A scan takes longer than a normal call may, so it sets its own limit.
+func TestDoWithinUsesItsOwnLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+	if err := c.DoWithin(context.Background(), time.Millisecond, "k", API, http.MethodGet, "/", nil, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want the deadline", err)
+	}
+	if err := c.DoWithin(context.Background(), 10*time.Second, "k", API, http.MethodGet, "/", nil, nil, nil); err != nil {
+		t.Errorf("err = %v", err)
 	}
 }
